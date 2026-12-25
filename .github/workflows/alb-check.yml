@@ -1,0 +1,32 @@
+name: alb-check
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  alb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: alb
+        shell: bash
+        run: |
+          set +e
+          for ip in 3.131.104.8 18.189.142.109 77.113.165.163; do
+            echo "=== $ip ==="
+            for p in 443 80; do
+              timeout 6 bash -c "exec 3<>/dev/tcp/$ip/$p" && echo "tcp $p OK" || echo "tcp $p FAIL"
+            done
+            echo "-- openssl 443"
+            timeout 8 openssl s_client -connect $ip:443 -servername api.wiseowl.flokifi.com </dev/null 2>&1 | grep -E "CONNECTED|subject=|issuer=|Verify return|no peer|timeout|errno" | head -6
+            echo "-- curl http1.0 port80"
+            timeout 8 curl -sS -m 7 --http1.0 -o /dev/null -w "code=%{http_code}\n" -H "Host: signer-api.wiseowl.flokifi.com" "http://$ip/" 2>&1
+            echo "-- curl https -k --tls-max 1.2"
+            timeout 8 curl -sS -m 7 -k --tlsv1.2 -o - -w "\ncode=%{http_code}\n" --resolve "signer-api.wiseowl.flokifi.com:443:$ip" "https://signer-api.wiseowl.flokifi.com/" 2>&1 | head -c 300
+            echo
+          done
+          echo "=== zone apex checks ==="
+          for h in signer-api.flokifi.com signer-api.wiseowl.flokifi.com; do
+            echo "-- $h CNAME/A"; getent ahostsv4 $h | head -3
+          done
+          exit 0
